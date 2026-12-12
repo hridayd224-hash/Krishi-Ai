@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $logPath = Join-Path $PSScriptRoot 'auto_sync.log'
@@ -127,5 +127,6 @@ finally {
         Unregister-Event -SourceIdentifier "KrishiAI.AutoSync.$eventName" -ErrorAction SilentlyContinue
     }
 }
+
 
 
