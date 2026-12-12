@@ -24,7 +24,7 @@ function Invoke-GitLogged {
 
 function Test-IgnoredPath {
     param([string]$Path)
-    return $Path -match '[\\/](\.git|build|\.dart_tool|\.pub-cache|venv)[\\/]' -or
+    return $Path -match '[\\/](\.git|build|\.dart_tool|\.pub-cache|venv)([\\/]|$)' -or
         $Path -match '[\\/]auto_sync\.log$'
 }
 
@@ -52,6 +52,7 @@ foreach ($eventName in $eventNames) {
 }
 
 $lastActivity = Get-Date
+$lastHeartbeat = Get-Date
 $pushPending = $true
 Write-SyncLog "Watcher started for $repoRoot; syncing after $quietPeriodSeconds seconds without edits."
 
@@ -62,8 +63,15 @@ try {
             $changedPath = $eventRecord.SourceEventArgs.FullPath
             if ($changedPath -and -not (Test-IgnoredPath $changedPath)) {
                 $lastActivity = Get-Date
+                Write-SyncLog "Detected a project change: $changedPath"
             }
             Remove-Event -EventIdentifier $eventRecord.EventIdentifier -ErrorAction SilentlyContinue
+        }
+
+        if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 30) {
+            $quietSeconds = [math]::Round(((Get-Date) - $lastActivity).TotalSeconds)
+            Write-SyncLog "Watcher active; no edits seen for $quietSeconds seconds."
+            $lastHeartbeat = Get-Date
         }
 
         if (((Get-Date) - $lastActivity).TotalSeconds -lt $quietPeriodSeconds) {
@@ -119,4 +127,5 @@ finally {
         Unregister-Event -SourceIdentifier "KrishiAI.AutoSync.$eventName" -ErrorAction SilentlyContinue
     }
 }
+
 
