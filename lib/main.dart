@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
+import 'crop_doctor_screen.dart';
 
 void main() => runApp(const KrishiAI());
 
@@ -77,7 +78,7 @@ class _AppControllerState extends State<AppController> {
     if (mounted) setState(() => loading = false);
   }
 
-  String tr(String key) => translations[language]?[key] ?? translations['en']![key] ?? key;
+  String tr(String key) => translations[language]?[key] ?? cropDoctorTranslations[language]?[key] ?? translations['en']![key] ?? cropDoctorTranslations['en']?[key] ?? key;
 
 
   Future<void> _saveFarms() async {
@@ -290,7 +291,16 @@ class _AppControllerState extends State<AppController> {
     }
 
     final screens = [
-      HomeScreen(t: tr, farmCount: farms.length, onAddFarm: _addFarm),
+      HomeScreen(
+        t: tr,
+        farmCount: farms.length,
+        onAddFarm: _addFarm,
+        onOpenCropDoctor: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => CropDoctorScreen(t: tr),
+          ),
+        ),
+      ),
       FarmsScreen(t: tr, farms: farms, onAddFarm: _addFarm, onFarmUpdated: _updateFarm, onFarmDeleted: _deleteFarm),
       SoilWaterScreen(t: tr),
       SettingsScreen(t: tr, language: language, onLanguageChanged: _changeLanguage, onLogout: _logout),
@@ -521,7 +531,8 @@ class HomeScreen extends StatelessWidget {
   final String Function(String) t;
   final int farmCount;
   final VoidCallback onAddFarm;
-  const HomeScreen({super.key, required this.t, required this.farmCount, required this.onAddFarm});
+  final VoidCallback onOpenCropDoctor;
+  const HomeScreen({super.key, required this.t, required this.farmCount, required this.onAddFarm, required this.onOpenCropDoctor});
 
 
   @override
@@ -560,7 +571,7 @@ class HomeScreen extends StatelessWidget {
           const SizedBox(height: 20),
           Text(t('services'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          _serviceCard(context, Icons.document_scanner, t('cropDoctor'), t('cropDoctorDesc')),
+          _serviceCard(context, Icons.document_scanner, t('cropDoctor'), t('cropDoctorDesc'), onTap: onOpenCropDoctor),
           _serviceCard(context, Icons.water_drop, t('soilWater'), t('soilWaterDesc')),
           _serviceCard(context, Icons.cloud_outlined, t('weather'), t('weatherDesc')),
           _serviceCard(context, Icons.smart_toy_outlined, t('assistant'), t('assistantDesc')),
@@ -573,14 +584,14 @@ class HomeScreen extends StatelessWidget {
 }
 
 
-Widget _serviceCard(BuildContext context, IconData icon, String title, String description) {
+Widget _serviceCard(BuildContext context, IconData icon, String title, String description, {VoidCallback? onTap}) {
   return Card(
     child: ListTile(
       leading: CircleAvatar(backgroundColor: const Color(0xFFE2F2E2), child: Icon(icon, color: Colors.green)),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
       subtitle: Text(description),
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$title - coming soon'))),
+      onTap: onTap ?? () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$title - coming soon'))),
     ),
   );
 }
