@@ -6,6 +6,7 @@ from pathlib import Path
 
 app = Flask(__name__)
 CORS(app)
+app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 
 # Database file
 DB_PATH = Path(__file__).parent / "krishiai.db"
@@ -76,6 +77,57 @@ def info():
             "AI Farming Assistant"
         ]
     })
+
+
+# POST: Screen a crop leaf photo with the local image model
+@app.route("/api/crop/diagnose", methods=["POST"])
+def diagnose_crop_photo():
+    image_file = request.files.get("image")
+    crop = str(request.form.get("crop", "other")).strip().lower()
+
+    if image_file is None:
+        return jsonify({"success": False, "message": "Attach a leaf photo first."}), 400
+
+    try:
+        from PIL import Image, ImageOps, UnidentifiedImageError
+        from crop_diagnosis import diagnose_image
+    except ImportError:
+        app.logger.exception("Crop photo model dependencies are missing")
+        return jsonify({
+            "success": False,
+            "message": "Photo analysis is not installed yet. In the backend folder run: .\\venv\\Scripts\\python.exe -m pip install -r requirements.txt",
+        }), 503
+
+    try:
+        image = Image.open(image_file.stream)
+        image = ImageOps.exif_transpose(image).convert("RGB")
+        if image.width * image.height > 20_000_000:
+            return jsonify({
+                "success": False,
+                "message": "This photo is too large. Choose a smaller photo and try again.",
+            }), 400
+
+        result = diagnose_image(image, crop)
+        return jsonify(result)
+    except UnidentifiedImageError:
+        return jsonify({
+            "success": False,
+            "message": "That file is not a supported image. Choose a clear JPG or PNG photo.",
+        }), 400
+    except Exception:
+        app.logger.exception("Crop photo analysis failed")
+        return jsonify({
+            "success": False,
+            "message": "Photo analysis could not finish. On first use, the computer running Flask needs internet to download the model. Check the Flask terminal for details, then try again.",
+        }), 503
+
+
+@app.errorhandler(413)
+def uploaded_photo_too_large(_error):
+    return jsonify({
+        "success": False,
+        "message": "The photo is over 8 MB. Choose a smaller photo and try again.",
+    }), 413
 
 
 # GET: Retrieve all farms
