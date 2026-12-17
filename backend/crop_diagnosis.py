@@ -86,6 +86,26 @@ CROP_NAMES = {
     "Tomato": "Tomato",
 }
 
+GUIDANCE_KEYS = {
+    "Tomato___Bacterial_spot": "tomato_bacterial_spot",
+    "Tomato___Early_blight": "tomato_early_blight",
+    "Tomato___Late_blight": "tomato_late_blight",
+    "Tomato___Leaf_Mold": "tomato_leaf_mold",
+    "Tomato___Septoria_leaf_spot": "tomato_septoria_leaf_spot",
+    "Tomato___Spider_mites Two-spotted_spider_mite": "tomato_spider_mites",
+    "Tomato___Target_Spot": "tomato_target_spot",
+    "Tomato___Tomato_Yellow_Leaf_Curl_Virus": "tomato_yellow_leaf_curl_virus",
+    "Tomato___Tomato_mosaic_virus": "tomato_mosaic_virus",
+    "Tomato___healthy": "tomato_healthy",
+    "Potato___Early_blight": "potato_early_blight",
+    "Potato___Late_blight": "potato_late_blight",
+    "Potato___healthy": "potato_healthy",
+    "Corn_(maize)___Cercospora_leaf_spot Gray_leaf_spot": "maize_gray_leaf_spot",
+    "Corn_(maize)___Common_rust_": "maize_common_rust",
+    "Corn_(maize)___Northern_Leaf_Blight": "maize_northern_leaf_blight",
+    "Corn_(maize)___healthy": "maize_healthy",
+}
+
 _model_lock = threading.Lock()
 _session = None
 
@@ -201,6 +221,7 @@ def _format_prediction(label: str, score: float) -> dict:
         "crop": CROP_NAMES.get(crop_key, crop_key),
         "condition": condition,
         "family": _family(condition_key),
+        "guidance_key": GUIDANCE_KEYS.get(label),
         "score": round(float(score), 4),
     }
 
@@ -212,21 +233,32 @@ def diagnose_image(image: Image.Image, selected_crop: str) -> dict:
     original = session.run(None, {input_name: _prepare(image)})[0]
     mirrored = session.run(None, {input_name: _prepare(image, flip=True)})[0]
     probabilities = (_softmax(original) + _softmax(mirrored)) / 2
-    top_indexes = np.argsort(probabilities)[::-1][:3]
-    predictions = [
+    ranked_indexes = np.argsort(probabilities)[::-1]
+    ranked_predictions = [
         _format_prediction(CLASS_NAMES[index], probabilities[index])
-        for index in top_indexes
+        for index in ranked_indexes
     ]
 
     supported_crop = selected_crop.lower() in {"potato", "tomato", "maize"}
     normalized_selected = "maize" if selected_crop.lower() == "corn" else selected_crop.lower()
-    top_crop = predictions[0]["crop"].lower()
+    top_crop = ranked_predictions[0]["crop"].lower()
     crop_match = top_crop == normalized_selected
+    selected_crop_predictions = [
+        prediction
+        for prediction in ranked_predictions
+        if prediction["crop"].lower() == normalized_selected
+    ][:3]
+
+    if not supported_crop:
+        selected_crop_predictions = []
+    other_crop_prediction = ranked_predictions[0] if supported_crop and not crop_match else None
+
     return {
         "success": True,
-        "predictions": predictions,
+        "predictions": selected_crop_predictions,
         "selected_crop_supported": supported_crop,
         "top_prediction_matches_selected_crop": crop_match,
+        "other_crop_prediction": other_crop_prediction,
         "model": "Plant disease ViT-B/16 ONNX, field-photo screening",
         "model_score_note": "Scores rank the model's candidates; they are not calibrated probabilities.",
         "message": (
