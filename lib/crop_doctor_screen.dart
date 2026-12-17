@@ -6,6 +6,20 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
+const Map<String, String> _photoTreatmentMessageKeys = {
+  'tomato_early_blight': 'photoMedicine_tomato_early_blight',
+  'tomato_late_blight': 'photoMedicine_tomato_late_blight',
+  'tomato_septoria_leaf_spot': 'photoMedicine_tomato_septoria_leaf_spot',
+  'tomato_spider_mites': 'photoMedicine_tomato_spider_mites',
+  'tomato_yellow_leaf_curl_virus': 'photoMedicine_virus',
+  'tomato_mosaic_virus': 'photoMedicine_virus',
+  'potato_early_blight': 'photoMedicine_potato_early_blight',
+  'potato_late_blight': 'photoMedicine_potato_late_blight',
+  'tomato_healthy': 'photoTreatmentHealthy',
+  'potato_healthy': 'photoTreatmentHealthy',
+  'maize_healthy': 'photoTreatmentHealthy',
+};
+
 class CropDoctorScreen extends StatefulWidget {
   final String Function(String) t;
 
@@ -375,6 +389,12 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
         selectedPrediction?['guidance_key']?.toString() ?? 'generic';
     final specificActionKey = 'photoFieldStep_$selectedGuidanceKey';
     final specificAction = t(specificActionKey);
+    final treatmentMessageKey = !cropSupported
+        ? 'photoTreatmentUnsupported'
+        : !cropMatch
+        ? 'photoTreatmentCropMismatch'
+        : _photoTreatmentMessageKeys[selectedGuidanceKey] ??
+              'photoTreatmentNoSpecific';
     final otherCropPrediction = diagnosis?['other_crop_prediction'] is Map
         ? Map<String, dynamic>.from(diagnosis!['other_crop_prediction'] as Map)
         : null;
@@ -604,6 +624,8 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
                         ? t('photoAction_${selectedPrediction['family']}')
                         : specificAction,
                   ),
+                  const SizedBox(height: 14),
+                  _photoTreatmentCard(t, treatmentMessageKey),
                 ],
               ],
               const SizedBox(height: 10),
@@ -612,6 +634,41 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _photoTreatmentCard(
+    String Function(String) t,
+    String messageKey,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.medication_outlined, color: Colors.green),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                t('photoTreatmentTitle'),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(t(messageKey)),
+        ),
+        const SizedBox(height: 8),
+        _notice(t('photoTreatmentCaution')),
+      ],
     );
   }
 
@@ -938,6 +995,19 @@ const Map<String, Map<String, String>> cropDoctorGuidanceTranslations = {
     'photoConfirm_maize_common_rust': 'Look for raised, elongated rust-brown pustules on both sides of the leaf; compare several leaves.',
     'photoConfirm_maize_northern_leaf_blight': 'Look for long cigar-shaped gray-green to tan lesions running along the leaf, often beginning on lower leaves.',
     'photoConfirm_maize_healthy': 'No clear leaf disease pattern is visible in this photo. Check several plants and the lower canopy.',
+    'photoTreatmentTitle': 'Medicine options to discuss',
+    'photoTreatmentCropMismatch': 'No medicine suggestion yet: the strongest visual match is a different crop. Check the crop selection or retake a close, clear leaf photo.',
+    'photoTreatmentUnsupported': 'No medicine suggestion: this crop is outside the photo model’s supported crops. Ask a local KVK or agriculture officer to identify the problem.',
+    'photoTreatmentNoSpecific': 'No medicine is suggested for this photo match. Confirm the cause with your local KVK or agriculture officer before applying anything.',
+    'photoTreatmentHealthy': 'The photo has no clear disease match, so do not spray a pesticide based on this result.',
+    'photoTreatmentCaution': 'These are ingredients to ask about, not a prescription. Confirm the disease locally. Use only a product currently labelled for this crop and disease, and follow its dose, safety gear, re-entry time, and pre-harvest interval. Do not mix products.',
+    'photoMedicine_tomato_early_blight': 'If tomato early blight is confirmed, ask your KVK about copper oxychloride or carbendazim 12% + mancozeb 63% WP. (ICAR 2025 advisory.)',
+    'photoMedicine_tomato_late_blight': 'If tomato late blight is confirmed, ask your KVK about a tomato-labelled fungicide containing mancozeb or cymoxanil + mancozeb. Fast-spreading blight needs prompt local advice. (PPQS tomato IPM package.)',
+    'photoMedicine_tomato_septoria_leaf_spot': 'If Septoria leaf spot is confirmed on tomato, ask about a currently tomato-labelled mancozeb product. (PPQS tomato IPM package.)',
+    'photoMedicine_tomato_spider_mites': 'Only if mites are confirmed under the leaves, ask about a tomato-labelled miticide containing fenazaquin or spiromesifen. (PPQS tomato IPM package.)',
+    'photoMedicine_potato_early_blight': 'If potato early blight is confirmed, ask whether carbendazim 12% + mancozeb 63% WP is currently labelled for this use. (PPQS product label.)',
+    'photoMedicine_potato_late_blight': 'If potato late blight is confirmed, ask about metalaxyl-M 4% + mancozeb 64% WP, which has a potato late-blight label. Follow the current product label. (PPQS.)',
+    'photoMedicine_virus': 'There is no spray that cures a plant virus. Confirm the diagnosis locally; manage an insect vector only if it is identified and a local adviser recommends a labelled control.',
     'photoFieldStepTitle': 'A useful field step',
     'photoFieldStep_generic': 'Do not spray based only on this result. Record where the symptoms start, compare several plants, and take a clear photo of both leaf sides.',
     'photoFieldStep_tomato_bacterial_spot': 'Mark the affected patch and compare leaf and fruit spots on several plants. Avoid working among wet plants and clean tools; bacterial spot can resemble Septoria, so confirm locally before treatment.',
@@ -981,6 +1051,19 @@ const Map<String, Map<String, String>> cropDoctorGuidanceTranslations = {
     'photoConfirm_maize_common_rust': 'পাতার দুই পাশে উঁচু লম্বাটে মরচে-বাদামি ফুসকুড়ি দেখুন; কয়েকটি পাতা মিলিয়ে নিন।',
     'photoConfirm_maize_northern_leaf_blight': 'নিচের পাতায় আগে শুরু হওয়া শিরা বরাবর লম্বা নৌকার মতো ধূসর-সবুজ থেকে খয়েরি দাগ দেখুন।',
     'photoConfirm_maize_healthy': 'এই ছবিতে পাতার রোগের স্পষ্ট নকশা নেই। কয়েকটি গাছ ও নিচের পাতা পরীক্ষা করুন।',
+    'photoTreatmentTitle': 'যে ওষুধের বিষয়ে পরামর্শ নেবেন',
+    'photoTreatmentCropMismatch': 'এখনই ওষুধের পরামর্শ নয়: ছবির সবচেয়ে বেশি মিল অন্য ফসলের সঙ্গে। ফসলের নাম ঠিক আছে কি না দেখুন, অথবা পাতার পরিষ্কার কাছের ছবি তুলুন।',
+    'photoTreatmentUnsupported': 'ওষুধের পরামর্শ নয়: এই ফসলটি ছবির মডেলের আওতায় নেই। সমস্যাটি শনাক্ত করতে স্থানীয় KVK বা কৃষি আধিকারিকের পরামর্শ নিন।',
+    'photoTreatmentNoSpecific': 'এই ছবির মিল দেখে ওষুধ বলা হচ্ছে না। কিছু প্রয়োগের আগে স্থানীয় KVK বা কৃষি আধিকারিকের কাছে কারণ নিশ্চিত করুন।',
+    'photoTreatmentHealthy': 'ছবিতে রোগের স্পষ্ট মিল নেই, তাই এই ফলের ভিত্তিতে কীটনাশক স্প্রে করবেন না।',
+    'photoTreatmentCaution': 'এগুলি পরামর্শের জন্য সক্রিয় উপাদান, প্রেসক্রিপশন নয়। স্থানীয়ভাবে রোগ নিশ্চিত করুন। এই ফসল ও রোগের জন্য বর্তমান লেবেলযুক্ত পণ্যই ব্যবহার করুন এবং লেবেলের মাত্রা, সুরক্ষা, পুনঃপ্রবেশ ও ফসল তোলার আগের অপেক্ষার সময় মানুন। ওষুধ মেশাবেন না।',
+    'photoMedicine_tomato_early_blight': 'টমেটোর আর্লি ব্লাইট নিশ্চিত হলে KVK-তে কপার অক্সিক্লোরাইড অথবা কারবেন্ডাজিম ১২% + ম্যানকোজেব ৬৩% WP সম্পর্কে জিজ্ঞেস করুন। (ICAR ২০২৫ পরামর্শ।)',
+    'photoMedicine_tomato_late_blight': 'টমেটোর লেট ব্লাইট নিশ্চিত হলে, টমেটোর জন্য লেবেলযুক্ত ম্যানকোজেব অথবা সাইমোক্সানিল + ম্যানকোজেব ছত্রাকনাশক সম্পর্কে KVK-তে জিজ্ঞেস করুন। দ্রুত ছড়ালে দ্রুত স্থানীয় পরামর্শ নিন। (PPQS টমেটো IPM প্যাকেজ।)',
+    'photoMedicine_tomato_septoria_leaf_spot': 'টমেটোতে সেপটোরিয়া নিশ্চিত হলে, টমেটোর জন্য বর্তমান লেবেলযুক্ত ম্যানকোজেব পণ্য সম্পর্কে জিজ্ঞেস করুন। (PPQS টমেটো IPM প্যাকেজ।)',
+    'photoMedicine_tomato_spider_mites': 'পাতার নিচে মাইট নিশ্চিত হলেই, টমেটোর জন্য লেবেলযুক্ত ফেনাজাকুইন বা স্পাইরোমেসিফেন মাইটনাশক সম্পর্কে জিজ্ঞেস করুন। (PPQS টমেটো IPM প্যাকেজ।)',
+    'photoMedicine_potato_early_blight': 'আলুর আর্লি ব্লাইট নিশ্চিত হলে, কারবেন্ডাজিম ১২% + ম্যানকোজেব ৬৩% WP এই ব্যবহারের জন্য এখন লেবেলযুক্ত কি না জিজ্ঞেস করুন। (PPQS পণ্য লেবেল।)',
+    'photoMedicine_potato_late_blight': 'আলুর লেট ব্লাইট নিশ্চিত হলে, আলুর এই রোগের জন্য লেবেলযুক্ত মেটাল্যাক্সিল-M ৪% + ম্যানকোজেব ৬৪% WP সম্পর্কে জিজ্ঞেস করুন। বর্তমান পণ্যের লেবেল মানুন। (PPQS।)',
+    'photoMedicine_virus': 'গাছের ভাইরাস সারানোর স্প্রে নেই। স্থানীয়ভাবে রোগ নিশ্চিত করুন; পোকা বাহক শনাক্ত হলে তবেই স্থানীয় পরামর্শে লেবেলযুক্ত নিয়ন্ত্রণ নিন।',
     'photoFieldStepTitle': 'খেতে করণীয়',
     'photoFieldStep_generic': 'শুধু এই ফল দেখে স্প্রে করবেন না। লক্ষণ কোথা থেকে শুরু হয়েছে লিখুন, কয়েকটি গাছ তুলনা করুন এবং পাতার দুই দিকের পরিষ্কার ছবি তুলুন।',
     'photoFieldStep_tomato_bacterial_spot': 'আক্রান্ত অংশ চিহ্নিত করে কয়েকটি গাছের পাতা ও ফলের দাগ তুলনা করুন। ভেজা গাছে কাজ এড়ান ও যন্ত্র পরিষ্কার করুন; সেপটোরিয়ার মতো দেখাতে পারে, তাই চিকিৎসার আগে স্থানীয়ভাবে নিশ্চিত করুন।',
@@ -1025,6 +1108,19 @@ const Map<String, Map<String, String>> cropDoctorGuidanceTranslations = {
     'photoConfirm_maize_common_rust': 'पत्ती के दोनों तरफ उठे हुए लंबे जंग-भूरे फफोले देखें; कई पत्तियों की तुलना करें।',
     'photoConfirm_maize_northern_leaf_blight': 'निचली पत्तियों से शुरू होकर नसों के साथ जाने वाले लंबे नाव जैसे धूसर-हरे से भूरे धब्बे देखें।',
     'photoConfirm_maize_healthy': 'इस फोटो में पत्ती की बीमारी का साफ पैटर्न नहीं दिखता। कई पौधों और निचली पत्तियों की जाँच करें।',
+    'photoTreatmentTitle': 'जिन दवाओं के बारे में सलाह लें',
+    'photoTreatmentCropMismatch': 'अभी दवा का सुझाव नहीं: फोटो का सबसे मजबूत मिलान दूसरी फसल से है। फसल का चयन जाँचें या पत्ती की साफ, नज़दीकी फोटो लें।',
+    'photoTreatmentUnsupported': 'दवा का सुझाव नहीं: यह फसल फोटो मॉडल में शामिल नहीं है। समस्या पहचानने के लिए स्थानीय KVK या कृषि अधिकारी से पूछें।',
+    'photoTreatmentNoSpecific': 'इस फोटो मिलान के लिए दवा नहीं बताई जा रही है। कुछ लगाने से पहले स्थानीय KVK या कृषि अधिकारी से कारण की पुष्टि करें।',
+    'photoTreatmentHealthy': 'फोटो में बीमारी का स्पष्ट मिलान नहीं है, इसलिए इस नतीजे के आधार पर कीटनाशक न छिड़कें।',
+    'photoTreatmentCaution': 'ये पूछने योग्य सक्रिय घटक हैं, नुस्खा नहीं। बीमारी की स्थानीय पुष्टि करें। केवल इस फसल और बीमारी के लिए मौजूदा लेबल वाला उत्पाद इस्तेमाल करें और लेबल की मात्रा, सुरक्षा उपकरण, दोबारा खेत में जाने का समय तथा कटाई-पूर्व प्रतीक्षा अवधि मानें। उत्पाद न मिलाएँ।',
+    'photoMedicine_tomato_early_blight': 'टमाटर का अर्ली ब्लाइट पक्का हो तो KVK से कॉपर ऑक्सीक्लोराइड या कार्बेन्डाजिम 12% + मैनकोजेब 63% WP के बारे में पूछें। (ICAR 2025 सलाह।)',
+    'photoMedicine_tomato_late_blight': 'टमाटर का लेट ब्लाइट पक्का हो तो टमाटर के लिए लेबल वाले मैनकोजेब या साइमोक्सानिल + मैनकोजेब फफूंदनाशक के बारे में KVK से पूछें। तेजी से फैलने पर तुरंत स्थानीय सलाह लें। (PPQS टमाटर IPM पैकेज।)',
+    'photoMedicine_tomato_septoria_leaf_spot': 'टमाटर में सेप्टोरिया पक्का हो तो टमाटर के लिए मौजूदा लेबल वाले मैनकोजेब उत्पाद के बारे में पूछें। (PPQS टमाटर IPM पैकेज।)',
+    'photoMedicine_tomato_spider_mites': 'पत्ती के नीचे माइट पक्के दिखें तभी टमाटर के लिए लेबल वाले फेनाज़ाक्विन या स्पाइरोमेसिफेन माइटनाशक के बारे में पूछें। (PPQS टमाटर IPM पैकेज।)',
+    'photoMedicine_potato_early_blight': 'आलू का अर्ली ब्लाइट पक्का हो तो पूछें कि कार्बेन्डाजिम 12% + मैनकोजेब 63% WP इस उपयोग के लिए अभी लेबल पर है या नहीं। (PPQS उत्पाद लेबल।)',
+    'photoMedicine_potato_late_blight': 'आलू का लेट ब्लाइट पक्का हो तो आलू के इस रोग के लिए लेबल वाले मेटालैक्सिल-M 4% + मैनकोजेब 64% WP के बारे में पूछें। मौजूदा उत्पाद लेबल मानें। (PPQS।)',
+    'photoMedicine_virus': 'पौधों के वायरस को ठीक करने वाला कोई स्प्रे नहीं है। स्थानीय पुष्टि लें; कीट वाहक पहचान में आने पर ही स्थानीय सलाह से लेबल वाला नियंत्रण अपनाएँ।',
     'photoFieldStepTitle': 'खेत में अगला कदम',
     'photoFieldStep_generic': 'केवल इस परिणाम के आधार पर छिड़काव न करें। लक्षण कहाँ से शुरू हुए लिखें, कई पौधों की तुलना करें और पत्ती के दोनों तरफ की साफ फोटो लें।',
     'photoFieldStep_tomato_bacterial_spot': 'प्रभावित हिस्से को चिन्हित करें और कई पौधों की पत्तियों व फलों के धब्बे देखें। गीले पौधों में काम न करें और औजार साफ करें; यह सेप्टोरिया जैसा दिख सकता है, इसलिए उपचार से पहले स्थानीय पुष्टि करें।',
