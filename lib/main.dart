@@ -82,10 +82,8 @@ class _AppControllerState extends State<AppController> {
   String tr(String key) =>
       translations[language]?[key] ??
       cropDoctorTranslations[language]?[key] ??
-      cropDoctorGuidanceTranslations[language]?[key] ??
       translations['en']![key] ??
       cropDoctorTranslations['en']?[key] ??
-      cropDoctorGuidanceTranslations['en']?[key] ??
       key;
 
   Future<void> _saveFarms() async {

@@ -138,6 +138,8 @@ def _call_local_model(context: dict) -> dict:
     except (json.JSONDecodeError, AttributeError, TypeError, KeyError) as error:
         raise CropAdviceUnavailable("Local model returned an invalid response.") from error
 
+    if not isinstance(advice, dict):
+        raise CropAdviceUnavailable("Local model returned an invalid response.")
     summary = _safe_text(advice.get("summary"), 240)
     checks = advice.get("field_checks")
     if not summary or not isinstance(checks, list):
@@ -190,7 +192,6 @@ def generate_crop_advice(
         safe_diagnosis = {
             "crop": diagnosis_crop,
             "condition": _safe_text(diagnosis.get("condition"), 100),
-            "score": diagnosis.get("score"),
         }
 
     safe_crop = _safe_text(crop, 40).lower()

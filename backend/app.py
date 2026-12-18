@@ -125,7 +125,7 @@ def diagnose_crop_photo():
 # POST: Generate local, context-aware field checks and label-grounded advice.
 @app.route("/api/crop/field-advice", methods=["POST"])
 def crop_field_advice():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"success": False, "message": "Send field details as JSON."}), 400
 
