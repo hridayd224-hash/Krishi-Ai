@@ -6,24 +6,15 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
-const Map<String, String> _photoTreatmentMessageKeys = {
-  'tomato_early_blight': 'photoMedicine_tomato_early_blight',
-  'tomato_late_blight': 'photoMedicine_tomato_late_blight',
-  'tomato_septoria_leaf_spot': 'photoMedicine_tomato_septoria_leaf_spot',
-  'tomato_spider_mites': 'photoMedicine_tomato_spider_mites',
-  'tomato_yellow_leaf_curl_virus': 'photoMedicine_virus',
-  'tomato_mosaic_virus': 'photoMedicine_virus',
-  'potato_early_blight': 'photoMedicine_potato_early_blight',
-  'potato_late_blight': 'photoMedicine_potato_late_blight',
-  'tomato_healthy': 'photoTreatmentHealthy',
-  'potato_healthy': 'photoTreatmentHealthy',
-  'maize_healthy': 'photoTreatmentHealthy',
-};
-
 class CropDoctorScreen extends StatefulWidget {
   final String Function(String) t;
+  final String language;
 
-  const CropDoctorScreen({super.key, required this.t});
+  const CropDoctorScreen({
+    super.key,
+    required this.t,
+    required this.language,
+  });
 
   @override
   State<CropDoctorScreen> createState() => _CropDoctorScreenState();
@@ -54,7 +45,14 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
   String _crop = 'potato';
   String _soilState = 'normal';
   final Set<String> _selectedSymptoms = {};
-  _CropAdvice? _advice;
+  final TextEditingController _cropStageController = TextEditingController();
+  Map<String, dynamic>? _symptomAdvice;
+  Map<String, dynamic>? _photoAdvice;
+  bool _loadingSymptomAdvice = false;
+  bool _loadingPhotoAdvice = false;
+  String? _symptomAdviceError;
+  String? _photoAdviceError;
+  int _photoAdviceRequestId = 0;
   final ImagePicker _imagePicker = ImagePicker();
   XFile? _photo;
   Map<String, dynamic>? _photoDiagnosis;
@@ -66,6 +64,12 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
   void initState() {
     super.initState();
     unawaited(_recoverLostPhoto());
+  }
+
+  @override
+  void dispose() {
+    _cropStageController.dispose();
+    super.dispose();
   }
 
   Future<void> _recoverLostPhoto() async {
@@ -91,6 +95,9 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
       setState(() {
         _photo = photo;
         _photoDiagnosis = null;
+        _photoAdvice = null;
+        _photoAdviceError = null;
+        _photoAdviceRequestId++;
         _selectedPredictionIndex = 0;
         _photoError = null;
       });
@@ -108,6 +115,9 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
       _analyzingPhoto = true;
       _photoError = null;
       _photoDiagnosis = null;
+      _photoAdvice = null;
+      _photoAdviceError = null;
+      _photoAdviceRequestId++;
       _selectedPredictionIndex = 0;
     });
 
@@ -131,6 +141,12 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
       }
       if (!mounted) return;
       setState(() => _photoDiagnosis = data);
+      final predictions = (data['predictions'] as List?) ?? const [];
+      if (predictions.isNotEmpty) {
+        await _loadPhotoAdvice(
+          Map<String, dynamic>.from(predictions.first as Map),
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       final message = error.toString().replaceFirst('Exception: ', '');
@@ -148,95 +164,113 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
     }
   }
 
-  String get _cropTranslationKey => 'crop_$_crop';
+  Future<Map<String, dynamic>> _requestAdvice({
+    Map<String, dynamic>? diagnosis,
+  }) async {
+    final response = await http
+        .post(
+          Uri.parse('http://10.0.2.2:5000/api/crop/field-advice'),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'crop': _crop,
+            'soil_state': _soilState,
+            'symptoms': _selectedSymptoms.toList(),
+            'crop_stage': _cropStageController.text.trim(),
+            'language': widget.language,
+            if (diagnosis != null) 'diagnosis': diagnosis,
+          }),
+        )
+        .timeout(const Duration(minutes: 2));
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final message = (data['message'] ?? '').toString();
+      throw Exception(
+        message.contains('Ollama')
+            ? widget.t('localAiSetup')
+            : message.isEmpty
+            ? widget.t('fieldAdviceError')
+            : message,
+      );
+    }
+    return data;
+  }
 
-  void _analyze() {
+  Future<void> _analyze() async {
     if (_selectedSymptoms.isEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(widget.t('selectSymptom'))));
       return;
     }
 
-    setState(() => _advice = _buildAdvice());
+    setState(() {
+      _loadingSymptomAdvice = true;
+      _symptomAdvice = null;
+      _symptomAdviceError = null;
+    });
+    try {
+      final advice = await _requestAdvice();
+      if (mounted) setState(() => _symptomAdvice = advice);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _symptomAdviceError = _adviceErrorMessage(error));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingSymptomAdvice = false);
+    }
   }
 
-  _CropAdvice _buildAdvice() {
-    final symptoms = _selectedSymptoms;
+  String _adviceErrorMessage(Object error) {
+    final message = error.toString().replaceFirst('Exception: ', '');
+    if (error is TimeoutException) return widget.t('fieldAdviceTimeout');
+    if (message.contains('SocketException') ||
+        message.contains('Failed host lookup') ||
+        message.contains('Connection refused')) {
+      return widget.t('photoBackendError');
+    }
+    return message;
+  }
 
-    if ((symptoms.contains('spots') && symptoms.contains('yellowing')) ||
-        symptoms.contains('whiteGrowth')) {
-      return const _CropAdvice('cause_leafDisease', [
-        'step_inspect',
-        'step_remove',
-        'step_monitor',
-        'step_expert',
-      ]);
+  Future<void> _loadPhotoAdvice(Map<String, dynamic> prediction) async {
+    if (!mounted) return;
+    final requestId = ++_photoAdviceRequestId;
+    setState(() {
+      _loadingPhotoAdvice = true;
+      _photoAdvice = null;
+      _photoAdviceError = null;
+    });
+    try {
+      final advice = await _requestAdvice(
+        diagnosis: {
+          'crop': prediction['crop'],
+          'condition': prediction['condition'],
+          'guidance_key': prediction['guidance_key'],
+          'score': prediction['score'],
+        },
+      );
+      if (mounted && requestId == _photoAdviceRequestId) {
+        setState(() => _photoAdvice = advice);
+      }
+    } catch (error) {
+      if (mounted && requestId == _photoAdviceRequestId) {
+        setState(() => _photoAdviceError = _adviceErrorMessage(error));
+      }
+    } finally {
+      if (mounted && requestId == _photoAdviceRequestId) {
+        setState(() => _loadingPhotoAdvice = false);
+      }
     }
-    if (symptoms.contains('curling') && symptoms.contains('sticky')) {
-      return const _CropAdvice('cause_suckingPests', [
-        'step_inspect',
-        'step_monitor',
-        'step_expert',
-      ]);
-    }
-    if (symptoms.contains('holes') || symptoms.contains('insects')) {
-      return const _CropAdvice('cause_pestDamage', [
-        'step_inspect',
-        'step_remove',
-        'step_monitor',
-        'step_expert',
-      ]);
-    }
-    if (symptoms.contains('wilting') && _soilState == 'dry') {
-      return const _CropAdvice('cause_waterStress', [
-        'step_water',
-        'step_monitor',
-        'step_expert',
-      ]);
-    }
-    if ((symptoms.contains('wilting') || symptoms.contains('yellowing')) &&
-        _soilState == 'wet') {
-      return const _CropAdvice('cause_waterlogging', [
-        'step_drain',
-        'step_monitor',
-        'step_expert',
-      ]);
-    }
-    if (symptoms.contains('yellowing')) {
-      return const _CropAdvice('cause_yellowLeaves', [
-        'step_inspect',
-        'step_water',
-        'step_monitor',
-        'step_expert',
-      ]);
-    }
-    if (symptoms.contains('curling')) {
-      return const _CropAdvice('cause_curling', [
-        'step_inspect',
-        'step_monitor',
-        'step_expert',
-      ]);
-    }
-    if (symptoms.contains('stunted')) {
-      return const _CropAdvice('cause_growthStress', [
-        'step_inspect',
-        'step_water',
-        'step_monitor',
-        'step_expert',
-      ]);
-    }
-    return const _CropAdvice('cause_unclear', [
-      'step_inspect',
-      'step_monitor',
-      'step_expert',
-    ]);
   }
 
   void _reset() {
     setState(() {
       _selectedSymptoms.clear();
       _soilState = 'normal';
-      _advice = null;
+      _symptomAdvice = null;
+      _symptomAdviceError = null;
+      _photoAdvice = null;
+      _photoAdviceError = null;
+      _cropStageController.clear();
+      _photoAdviceRequestId++;
     });
   }
 
@@ -286,6 +320,11 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
                 setState(() {
                   _crop = value;
                   _photoDiagnosis = null;
+                  _photoAdvice = null;
+                  _photoAdviceError = null;
+                  _symptomAdvice = null;
+                  _symptomAdviceError = null;
+                  _photoAdviceRequestId++;
                   _selectedPredictionIndex = 0;
                 });
               }
@@ -319,8 +358,34 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
                 )
                 .toList(),
             onChanged: (value) {
-              if (value != null) setState(() => _soilState = value);
+              if (value != null) {
+                setState(() {
+                  _soilState = value;
+                  _symptomAdvice = null;
+                  _symptomAdviceError = null;
+                  _photoAdvice = null;
+                  _photoAdviceError = null;
+                  _photoAdviceRequestId++;
+                });
+              }
             },
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _cropStageController,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: t('cropStageLabel'),
+              hintText: t('cropStageHint'),
+              border: const OutlineInputBorder(),
+            ),
+            onChanged: (_) => setState(() {
+              _symptomAdvice = null;
+              _symptomAdviceError = null;
+              _photoAdvice = null;
+              _photoAdviceError = null;
+              _photoAdviceRequestId++;
+            }),
           ),
           const SizedBox(height: 20),
           Text(
@@ -342,7 +407,11 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
                   } else {
                     _selectedSymptoms.remove(symptom);
                   }
-                  _advice = null;
+                  _symptomAdvice = null;
+                  _symptomAdviceError = null;
+                  _photoAdvice = null;
+                  _photoAdviceError = null;
+                  _photoAdviceRequestId++;
                 }),
               );
             }).toList(),
@@ -351,14 +420,28 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
           SizedBox(
             height: 52,
             child: FilledButton.icon(
-              onPressed: _analyze,
-              icon: const Icon(Icons.search_rounded),
-              label: Text(t('analyzeSymptoms')),
+              onPressed: _loadingSymptomAdvice ? null : _analyze,
+              icon: _loadingSymptomAdvice
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.search_rounded),
+              label: Text(
+                _loadingSymptomAdvice
+                    ? t('generatingAdvice')
+                    : t('analyzeSymptoms'),
+              ),
             ),
           ),
-          if (_advice != null) ...[
+          if (_symptomAdviceError != null) ...[
+            const SizedBox(height: 14),
+            _notice(_symptomAdviceError!),
+          ],
+          if (_symptomAdvice != null) ...[
             const SizedBox(height: 18),
-            _resultCard(t, _advice!),
+            _aiAdviceCard(t, _symptomAdvice!),
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
@@ -385,16 +468,6 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
     final selectedPrediction = predictions.isEmpty
         ? null
         : Map<String, dynamic>.from(predictions[selectedIndex] as Map);
-    final selectedGuidanceKey =
-        selectedPrediction?['guidance_key']?.toString() ?? 'generic';
-    final specificActionKey = 'photoFieldStep_$selectedGuidanceKey';
-    final specificAction = t(specificActionKey);
-    final treatmentMessageKey = !cropSupported
-        ? 'photoTreatmentUnsupported'
-        : !cropMatch
-        ? 'photoTreatmentCropMismatch'
-        : _photoTreatmentMessageKeys[selectedGuidanceKey] ??
-              'photoTreatmentNoSpecific';
     final otherCropPrediction = diagnosis?['other_crop_prediction'] is Map
         ? Map<String, dynamic>.from(diagnosis!['other_crop_prediction'] as Map)
         : null;
@@ -548,8 +621,10 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
                     padding: const EdgeInsets.only(bottom: 9),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () =>
-                          setState(() => _selectedPredictionIndex = entry.key),
+                      onTap: () {
+                        setState(() => _selectedPredictionIndex = entry.key);
+                        unawaited(_loadPhotoAdvice(prediction));
+                      },
                       child: Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
@@ -607,25 +682,42 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
                 }),
                 if (selectedPrediction != null) ...[
                   const SizedBox(height: 4),
-                  Text(
-                    t('photoConfirmTitle'),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(t('photoConfirm_$selectedGuidanceKey')),
-                  const SizedBox(height: 12),
-                  Text(
-                    t('photoFieldStepTitle'),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    specificAction == specificActionKey
-                        ? t('photoAction_${selectedPrediction['family']}')
-                        : specificAction,
-                  ),
-                  const SizedBox(height: 14),
-                  _photoTreatmentCard(t, treatmentMessageKey),
+                  if (_loadingPhotoAdvice)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(child: Text(t('generatingAdvice'))),
+                        ],
+                      ),
+                    ),
+                  if (_photoAdviceError != null) ...[
+                    const SizedBox(height: 12),
+                    _notice(_photoAdviceError!),
+                  ],
+                  if (_photoAdvice != null) ...[
+                    const SizedBox(height: 12),
+                    _aiAdviceCard(t, _photoAdvice!),
+                  ],
+                  if (!_loadingPhotoAdvice && _photoAdvice == null) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => unawaited(
+                          _loadPhotoAdvice(selectedPrediction),
+                        ),
+                        icon: const Icon(Icons.refresh),
+                        label: Text(t('refreshAdvice')),
+                      ),
+                    ),
+                  ],
                 ],
               ],
               const SizedBox(height: 10),
@@ -634,41 +726,6 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _photoTreatmentCard(
-    String Function(String) t,
-    String messageKey,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Icon(Icons.medication_outlined, color: Colors.green),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                t('photoTreatmentTitle'),
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 7),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(t(messageKey)),
-        ),
-        const SizedBox(height: 8),
-        _notice(t('photoTreatmentCaution')),
-      ],
     );
   }
 
@@ -682,7 +739,21 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
     child: Text(message, style: const TextStyle(fontSize: 13)),
   );
 
-  Widget _resultCard(String Function(String) t, _CropAdvice advice) {
+  Widget _aiAdviceCard(
+    String Function(String) t,
+    Map<String, dynamic> advice,
+  ) {
+    final checks = (advice['field_checks'] as List? ?? const [])
+        .map((item) => item.toString())
+        .toList();
+    final medicine = advice['medicine_advice'] is Map
+        ? Map<String, dynamic>.from(advice['medicine_advice'] as Map)
+        : <String, dynamic>{};
+    final options = (medicine['options'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+
     return Card(
       color: const Color(0xFFF0F6EC),
       child: Padding(
@@ -691,24 +762,22 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              t('possibleIssue'),
+              t('fieldAssessmentTitle'),
               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 4),
-            Text('${t('resultFor')} ${t(_cropTranslationKey)}'),
             const SizedBox(height: 8),
             Text(
-              t(advice.causeKey),
+              (advice['summary'] ?? '').toString(),
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
             ),
             const Divider(height: 24),
             Text(
-              t('nextChecks'),
+              t('fieldChecksTitle'),
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 6),
-            ...advice.steps.map(
-              (step) => Padding(
+            ...checks.map(
+              (check) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -719,16 +788,53 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
                       size: 20,
                     ),
                     const SizedBox(width: 8),
-                    Expanded(child: Text(t(step))),
+                    Expanded(child: Text(check)),
                   ],
                 ),
               ),
             ),
-            const Divider(height: 20),
+            const Divider(height: 22),
             Text(
-              t('guideDisclaimer'),
-              style: const TextStyle(fontSize: 12, color: Colors.black54),
+              t('medicineAdviceTitle'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
+            const SizedBox(height: 6),
+            Text((medicine['message'] ?? '').toString()),
+            if (options.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              ...options.map(
+                (option) => Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        (option['active_ingredient'] ?? '').toString(),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 3),
+                      Text((option['label_scope'] ?? '').toString()),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${option['source_title'] ?? ''}: ${option['source_url'] ?? ''}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 4),
+            _notice(t('adviceSafetyNote')),
           ],
         ),
       ),
@@ -736,16 +842,9 @@ class _CropDoctorScreenState extends State<CropDoctorScreen> {
   }
 }
 
-class _CropAdvice {
-  final String causeKey;
-  final List<String> steps;
-
-  const _CropAdvice(this.causeKey, this.steps);
-}
-
 const Map<String, Map<String, String>> cropDoctorTranslations = {
   'en': {
-    'cropDoctorIntro': 'Choose the crop and symptoms you see. This guide offers general checks, not a confirmed diagnosis.',
+    'cropDoctorIntro': 'Add what you see in the field. Local AI will tailor checks to your crop, symptoms, soil moisture, and growth stage.',
     'photoTitle': 'Check a crop leaf photo',
     'photoInstructions': 'Photograph one affected leaf in daylight. Keep it in focus, fill the frame with the leaf, and avoid shadows. The photo is sent to your Flask backend for analysis and is not saved in the farm database.',
     'takePhoto': 'Take photo',
@@ -767,7 +866,7 @@ const Map<String, Map<String, String>> cropDoctorTranslations = {
     'photoNextCheckTitle': 'Useful next check',
     'photoDisclaimer': 'Photo screening covers 38 leaf conditions across 14 crops. It can miss local diseases, pests, nutrient problems, roots, or water stress. Confirm the cause locally before applying any treatment.',
     'photoContextTitle': 'Add field context',
-    'photoContextNote': 'Crop, soil moisture, and visible symptoms help you cross-check the photo result. The image model itself only analyzes the photo.',
+    'photoContextNote': 'The leaf classifier screens the photo. Local AI then uses its result and your field details to generate checks; this text stays on the Flask computer.',
     'photoAction_healthy': 'The photo looks closest to a healthy leaf. If you still see damage, photograph the affected area close up and use the symptom guide below.',
     'photoAction_viral': 'Check whether new leaves are distorted and look for insects on several plants. Ask a local agriculture officer before removing plants or spraying; a photo cannot confirm a virus.',
     'photoAction_bacterial': 'Compare several affected and healthy plants, note how spots spread, and clean tools between plants. Confirm locally before spraying.',
@@ -796,6 +895,17 @@ const Map<String, Map<String, String>> cropDoctorTranslations = {
     'symptom_stunted': 'Slow or stunted growth',
     'symptom_whiteGrowth': 'White powdery coating',
     'analyzeSymptoms': 'Get guidance',
+    'generatingAdvice': 'Generating field checks…',
+    'fieldAdviceTimeout': 'Local AI took too long. Try again or use a smaller local model.',
+    'fieldAdviceError': 'Could not generate field advice. Try again.',
+    'localAiSetup': 'Start Ollama on the computer running Flask, then run: ollama pull qwen2.5:3b',
+    'cropStageLabel': 'Crop growth stage (optional)',
+    'cropStageHint': 'For example: flowering, fruiting, 30 days after sowing',
+    'fieldAssessmentTitle': 'Field assessment',
+    'fieldChecksTitle': 'Checks for this case',
+    'medicineAdviceTitle': 'Medicine advice',
+    'adviceSafetyNote': 'AI field checks are not a confirmed diagnosis. Medicine options are shown only when a government source matches the crop and condition. Confirm locally and follow the exact product label; never spray from a photo score alone.',
+    'refreshAdvice': 'Generate checks for these field details',
     'selectSymptom': 'Select at least one symptom first.',
     'resetSymptoms': 'Start over',
     'possibleIssue': 'Possible issue',
@@ -820,7 +930,7 @@ const Map<String, Map<String, String>> cropDoctorTranslations = {
     'guideDisclaimer': 'This is a symptom-based guide, not an AI image diagnosis. Confirm the cause locally before treatment.',
   },
   'bn': {
-    'cropDoctorIntro': 'ফসল ও দেখা লক্ষণ বেছে নিন। এটি সাধারণ পরামর্শ দেয়, নিশ্চিত রোগ নির্ণয় নয়।',
+    'cropDoctorIntro': 'খেতে যা দেখছেন তা জানান। স্থানীয় AI ফসল, লক্ষণ, মাটির আর্দ্রতা ও বৃদ্ধির ধাপ অনুযায়ী পরীক্ষা সাজাবে।',
     'photoTitle': 'ফসলের পাতার ছবি পরীক্ষা করুন',
     'photoInstructions': 'দিনের আলোতে আক্রান্ত একটি পাতার পরিষ্কার ছবি তুলুন। পাতায় ফোকাস রাখুন, ফ্রেমে পাতাটি বড় করে নিন এবং ছায়া এড়ান। ছবিটি Flask ব্যাকএন্ডে বিশ্লেষণের জন্য যাবে, খামারের ডেটাবেসে রাখা হবে না।',
     'takePhoto': 'ছবি তুলুন',
@@ -842,7 +952,7 @@ const Map<String, Map<String, String>> cropDoctorTranslations = {
     'photoNextCheckTitle': 'এরপর যা পরীক্ষা করবেন',
     'photoDisclaimer': 'ছবি পরীক্ষা ১৪টি ফসলের ৩৮টি পাতার অবস্থা চেনে। স্থানীয় রোগ, পোকা, পুষ্টির সমস্যা, শিকড় বা পানির সমস্যা বাদ পড়তে পারে। কোনো চিকিৎসার আগে স্থানীয়ভাবে কারণ নিশ্চিত করুন।',
     'photoContextTitle': 'খেতের আরও তথ্য দিন',
-    'photoContextNote': 'ফসল, মাটির আর্দ্রতা ও দেখা লক্ষণ দিয়ে ছবির ফল মিলিয়ে দেখুন। ছবির মডেল শুধু ছবিটিই বিশ্লেষণ করে।',
+    'photoContextNote': 'পাতার মডেল ছবিটি প্রাথমিকভাবে দেখে। স্থানীয় AI ফল ও খেতের তথ্য দিয়ে পরীক্ষা তৈরি করে; এই লেখা Flask কম্পিউটারেই থাকে।',
     'photoAction_healthy': 'ছবিটি সুস্থ পাতার সঙ্গে বেশি মেলে। তবু ক্ষতি দেখা গেলে আক্রান্ত অংশের কাছ থেকে ছবি তুলুন এবং নিচের লক্ষণ নির্দেশিকা ব্যবহার করুন।',
     'photoAction_viral': 'নতুন পাতা বিকৃত কি না এবং কয়েকটি গাছে পোকা আছে কি না দেখুন। গাছ তুলবেন বা স্প্রে করবেন না—আগে স্থানীয় কৃষি আধিকারিকের পরামর্শ নিন। ছবি দিয়ে ভাইরাস নিশ্চিত করা যায় না।',
     'photoAction_bacterial': 'কয়েকটি আক্রান্ত ও সুস্থ গাছ তুলনা করুন, দাগ ছড়াচ্ছে কি না লিখে রাখুন এবং গাছের মাঝে যন্ত্র পরিষ্কার করুন। স্প্রে করার আগে স্থানীয়ভাবে নিশ্চিত করুন।',
@@ -871,6 +981,17 @@ const Map<String, Map<String, String>> cropDoctorTranslations = {
     'symptom_stunted': 'গাছের বৃদ্ধি কম',
     'symptom_whiteGrowth': 'সাদা গুঁড়োর মতো আস্তরণ',
     'analyzeSymptoms': 'পরামর্শ দেখুন',
+    'generatingAdvice': 'খেতের পরীক্ষা তৈরি হচ্ছে…',
+    'fieldAdviceTimeout': 'স্থানীয় AI সময়মতো উত্তর দেয়নি। আবার চেষ্টা করুন।',
+    'fieldAdviceError': 'খেতের পরামর্শ তৈরি করা যায়নি। আবার চেষ্টা করুন।',
+    'localAiSetup': 'Flask কম্পিউটারে Ollama চালু করে এই কমান্ড দিন: ollama pull qwen2.5:3b',
+    'cropStageLabel': 'ফসলের বৃদ্ধির ধাপ (ঐচ্ছিক)',
+    'cropStageHint': 'যেমন: ফুল আসা, ফল ধরা, বোনার ৩০ দিন পরে',
+    'fieldAssessmentTitle': 'খেতের মূল্যায়ন',
+    'fieldChecksTitle': 'এই পরিস্থিতিতে যা পরীক্ষা করবেন',
+    'medicineAdviceTitle': 'ওষুধের পরামর্শ',
+    'adviceSafetyNote': 'AI-এর খেত পরীক্ষা নিশ্চিত রোগ নির্ণয় নয়। সরকারি উৎসে ফসল ও রোগ মিলে গেলেই ওষুধের বিকল্প দেখানো হয়। স্থানীয়ভাবে নিশ্চিত করুন এবং পণ্যের লেবেল মানুন; শুধু ছবির স্কোর দেখে স্প্রে করবেন না।',
+    'refreshAdvice': 'এই খেতের তথ্য দিয়ে আবার তৈরি করুন',
     'selectSymptom': 'আগে অন্তত একটি লক্ষণ বেছে নিন।',
     'resetSymptoms': 'আবার শুরু করুন',
     'possibleIssue': 'সম্ভাব্য সমস্যা',
@@ -897,7 +1018,7 @@ const Map<String, Map<String, String>> cropDoctorTranslations = {
     'guideDisclaimer': 'এটি লক্ষণভিত্তিক সাধারণ পরামর্শ, ছবির AI রোগ নির্ণয় নয়। চিকিৎসার আগে স্থানীয়ভাবে কারণ নিশ্চিত করুন।',
   },
   'hi': {
-    'cropDoctorIntro': 'फसल और दिख रहे लक्षण चुनें। यह सामान्य सलाह है, पक्की बीमारी की पहचान नहीं।',
+    'cropDoctorIntro': 'खेत में जो दिख रहा है, वह दर्ज करें। स्थानीय AI फसल, लक्षण, मिट्टी की नमी और बढ़वार के चरण के अनुसार जाँच सुझाएगा।',
     'photoTitle': 'फसल की पत्ती की फोटो जाँचें',
     'photoInstructions': 'दिन की रोशनी में प्रभावित पत्ती की साफ फोटो लें। पत्ती पर फोकस करें, उसे फ्रेम में बड़ा रखें और छाया से बचें। फोटो विश्लेषण के लिए आपके Flask बैकएंड को भेजी जाएगी, खेत के डेटाबेस में सेव नहीं होगी।',
     'takePhoto': 'फोटो लें',
@@ -919,7 +1040,7 @@ const Map<String, Map<String, String>> cropDoctorTranslations = {
     'photoNextCheckTitle': 'अब यह जाँचें',
     'photoDisclaimer': 'फोटो जाँच 14 फसलों की 38 पत्ती स्थितियों तक सीमित है। स्थानीय रोग, कीट, पोषण, जड़ या पानी की समस्या छूट सकती है। कोई उपचार करने से पहले स्थानीय रूप से कारण पक्का करें।',
     'photoContextTitle': 'खेत की जानकारी जोड़ें',
-    'photoContextNote': 'फसल, मिट्टी की नमी और दिख रहे लक्षणों से फोटो परिणाम को मिलाकर देखें। फोटो मॉडल केवल तस्वीर जाँचता है।',
+    'photoContextNote': 'पत्ती मॉडल पहले फोटो जाँचता है। स्थानीय AI उसके परिणाम और खेत की जानकारी से जाँच बनाता है; यह पाठ Flask कंप्यूटर पर ही रहता है।',
     'photoAction_healthy': 'फोटो स्वस्थ पत्ती से सबसे अधिक मिलती है। फिर भी नुकसान दिखे तो प्रभावित हिस्से की पास से फोटो लें और नीचे लक्षण मार्गदर्शिका देखें।',
     'photoAction_viral': 'कई पौधों में नई पत्तियों का मुड़ना और कीड़े देखें। पौधे हटाने या छिड़काव से पहले स्थानीय कृषि अधिकारी से पूछें; फोटो से वायरस पक्का नहीं होता।',
     'photoAction_bacterial': 'कई प्रभावित और स्वस्थ पौधों की तुलना करें, धब्बे फैल रहे हैं या नहीं लिखें और पौधों के बीच औजार साफ करें। छिड़काव से पहले स्थानीय पुष्टि करें।',
@@ -948,6 +1069,17 @@ const Map<String, Map<String, String>> cropDoctorTranslations = {
     'symptom_stunted': 'धीमी या रुकी बढ़त',
     'symptom_whiteGrowth': 'सफेद पाउडर जैसी परत',
     'analyzeSymptoms': 'सलाह देखें',
+    'generatingAdvice': 'खेत की जाँच तैयार हो रही है…',
+    'fieldAdviceTimeout': 'स्थानीय AI ने समय पर जवाब नहीं दिया। फिर कोशिश करें।',
+    'fieldAdviceError': 'खेत की सलाह नहीं बन सकी। फिर कोशिश करें।',
+    'localAiSetup': 'Flask कंप्यूटर पर Ollama चालू करें, फिर चलाएँ: ollama pull qwen2.5:3b',
+    'cropStageLabel': 'फसल की बढ़वार का चरण (वैकल्पिक)',
+    'cropStageHint': 'उदाहरण: फूल आना, फल लगना, बुवाई के 30 दिन बाद',
+    'fieldAssessmentTitle': 'खेत का आकलन',
+    'fieldChecksTitle': 'इस मामले में जाँचें',
+    'medicineAdviceTitle': 'दवा की सलाह',
+    'adviceSafetyNote': 'AI की खेत-जाँच पक्की बीमारी की पहचान नहीं है। दवा का विकल्प तभी दिखता है जब सरकारी स्रोत में फसल और बीमारी का मेल हो। स्थानीय पुष्टि करें और उत्पाद का लेबल मानें; केवल फोटो स्कोर पर छिड़काव न करें।',
+    'refreshAdvice': 'इस खेत की जानकारी से जाँच बनाएँ',
     'selectSymptom': 'पहले कम से कम एक लक्षण चुनें।',
     'resetSymptoms': 'फिर से शुरू करें',
     'possibleIssue': 'संभावित समस्या',

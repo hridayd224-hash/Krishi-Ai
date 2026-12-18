@@ -122,6 +122,62 @@ def diagnose_crop_photo():
         }), 503
 
 
+# POST: Generate local, context-aware field checks and label-grounded advice.
+@app.route("/api/crop/field-advice", methods=["POST"])
+def crop_field_advice():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "message": "Send field details as JSON."}), 400
+
+    crop = str(data.get("crop", "other")).strip().lower()
+    allowed_crops = {"rice", "wheat", "potato", "tomato", "maize", "cotton", "other"}
+    if crop not in allowed_crops:
+        return jsonify({"success": False, "message": "Choose a supported crop."}), 400
+
+    soil_state = str(data.get("soil_state", "normal")).strip().lower()
+    if soil_state not in {"dry", "normal", "wet"}:
+        soil_state = "normal"
+    raw_symptoms = data.get("symptoms", [])
+    if not isinstance(raw_symptoms, list):
+        raw_symptoms = []
+    symptoms = [str(item)[:40] for item in raw_symptoms[:9]]
+    language = str(data.get("language", "en")).strip().lower()
+    if language not in {"en", "bn", "hi"}:
+        language = "en"
+    diagnosis = data.get("diagnosis")
+    if not isinstance(diagnosis, dict):
+        diagnosis = None
+
+    try:
+        from crop_advice import CropAdviceUnavailable, generate_crop_advice
+
+        advice = generate_crop_advice(
+            crop=crop,
+            soil_state=soil_state,
+            symptoms=symptoms,
+            crop_stage=str(data.get("crop_stage", ""))[:180],
+            language=language,
+            diagnosis=diagnosis,
+        )
+        return jsonify({"success": True, **advice})
+    except ImportError:
+        app.logger.exception("Crop advice module could not be loaded")
+        return jsonify({"success": False, "message": "Local crop advice is not installed."}), 503
+    except CropAdviceUnavailable as error:
+        app.logger.warning("Local crop advice unavailable: %s", error)
+        return jsonify({
+            "success": False,
+            "message": (
+                "Local AI advice is not ready. Install and start Ollama, then "
+                "download the qwen2.5:3b model. The photo screening result is "
+                "still available."
+            ),
+        }), 503
+    except Exception:
+        app.logger.exception("Local crop advice failed")
+        return jsonify({"success": False, "message": "Field advice could not be generated. Try again."}), 503
+
+
 @app.errorhandler(413)
 def uploaded_photo_too_large(_error):
     return jsonify({

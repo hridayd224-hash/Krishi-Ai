@@ -345,7 +345,9 @@ class _AppControllerState extends State<AppController> {
         farmCount: farms.length,
         onAddFarm: _addFarm,
         onOpenCropDoctor: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => CropDoctorScreen(t: tr)),
+          MaterialPageRoute<void>(
+            builder: (_) => CropDoctorScreen(t: tr, language: language),
+          ),
         ),
       ),
       FarmsScreen(

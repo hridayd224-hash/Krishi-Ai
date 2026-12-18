@@ -40,3 +40,29 @@ root, water, or nutrient problems from a leaf photo. Confirm the cause with a
 local agriculture expert before treatment. Model: [plant-disease-vit by
 amritrajbhagat31](https://huggingface.co/amritrajbhagat31/plant-disease-vit)
 (MIT license).
+
+## Local field checks and medicine references
+
+Crop Doctor uses a local Ollama language model to generate field checks from
+the selected crop, image-model match, reported symptoms, soil moisture, and
+optional crop stage. The leaf image is not sent to Ollama; only those text
+details are used. Install [Ollama for Windows](https://ollama.com/download/windows),
+open a PowerShell window, and download the model once:
+
+```powershell
+ollama pull qwen2.5:3b
+```
+
+Keep Ollama running on the same computer as Flask. Flask calls its local API at
+`http://127.0.0.1:11434`. To use another Ollama model, set
+`KRISHIAI_OLLAMA_MODEL` before starting Flask. To use another local Ollama
+address, set `KRISHIAI_OLLAMA_URL` to its `/api/chat` endpoint.
+
+Medicine candidates are shown only for crop and condition combinations present
+in the app's PPQS source list. The app does not generate pesticide products or
+doses. Verify the exact local product label and ask a KVK/agriculture officer
+before spraying. Official sources currently included:
+
+- [PPQS tomato fungicide product label](https://ppqs.gov.in/sites/default/files/azoxystrobin_11.5_mancozeb_30_wp93fcrystal_crop_protection_ltd_1-merged.pdf)
+- [PPQS potato fungicide product label](https://ppqs.gov.in/sites/default/files/carbendazim_12_mancozeb_63_wp93fupl_limited_1.pdf)
+- [PPQS AESA based IPM package for tomato](https://ppqs.gov.in/sites/default/files/tomato.pdf)
